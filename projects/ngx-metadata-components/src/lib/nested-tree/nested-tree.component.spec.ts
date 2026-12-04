@@ -143,3 +143,44 @@ describe('NestedTreeComponent in the language of the host', () => {
     expect(text).not.toContain('Umfragedaten');
   });
 });
+
+describe('NestedTreeComponent heading', () => {
+  const url = 'https://w3id.org/iqb/v85/dt/';
+
+  // The dialog is opened from a field of the profile: it is headed by that field, not by the
+  // vocabulary the field draws its terms from (as studio-lite did before the dialog moved here).
+  it('shows the label of the profile field rather than the title of the vocabulary', async () => {
+    await TestBed.configureTestingModule({
+      imports: [MatCheckboxModule, MatDialogModule, MatTreeModule, TranslateModule.forRoot()],
+      providers: [{
+        provide: MAT_DIALOG_DATA,
+        useValue: {
+          value: [],
+          props: {
+            url,
+            label: 'Datentyp der Aufgabe',
+            allowMultipleValues: true,
+            maxLevel: 0,
+            hideNumbering: true,
+            hideTitle: false
+          },
+          vocabularies: [{
+            url,
+            data: {
+              title: { de: 'Datentyp' },
+              hasTopConcept: [{
+                id: `${url}3`, prefLabel: { de: 'Umfragedaten' }, notation: [], narrower: []
+              }]
+            }
+          }],
+          language: 'de'
+        }
+      }]
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(NestedTreeComponent);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('h1')?.textContent?.trim()).toBe('Datentyp der Aufgabe');
+  });
+});

@@ -31,6 +31,8 @@ export class NestedTreeParameters {
   maxLevel!: number;
   hideNumbering!: boolean;
   hideTitle!: boolean;
+  /** The label of the profile field the dialog is opened from: the dialog's heading. */
+  label?: string;
 }
 
 export class Vocabulary {
