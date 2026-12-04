@@ -26,6 +26,12 @@ into the corresponding arrays in the host's Formly configuration. Host-specific 
 
 # Release notes
 
+## 1.1.1
+
+- The vocabulary dialog is headed by the label of the profile field it was opened from, in the host's
+  language, rather than by the title of the vocabulary. A host that opens the dialog without a label
+  (`NestedTreeParameters.label`) still gets the vocabulary's title.
+
 ## 1.1.0 — Metadata in the language of the host
 
 - `language` is the language of the host's interface. Group and field names, yes/no texts, the terms

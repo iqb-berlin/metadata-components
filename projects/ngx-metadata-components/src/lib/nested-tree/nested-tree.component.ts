@@ -75,7 +75,14 @@ export class NestedTreeComponent implements OnInit {
     this.selectNodesBasedOnDialogData();
   }
 
+  // Headed by the profile field the dialog was opened from; its label is in the host's language
+  // already. The vocabulary's title stands in only for a host that opens the dialog without one.
   private setVocabularyTitle(): void {
+    const label = this.dialogData.props?.label;
+    if (label) {
+      this.vocabularyTitle = label;
+      return;
+    }
     const url = this.dialogData.props?.url;
     const vocabulary = this.dialogData.vocabularies.find(vocab => vocab.url === url) ||
       this.dialogData.vocabularies.find(vocab => vocab.url.toLowerCase() === url?.toLowerCase());
