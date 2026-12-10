@@ -581,6 +581,39 @@ describe('ProfileFormComponent', () => {
       expect(savedEntries(changes)).toEqual([spfFalse, note('Entwurf'), keyboardFalse, flagFalse]);
     }));
 
+    it('keeps them saved when the other answers are emptied again, without vocabularies as well', fakeAsync(() => {
+      const changes = open(component, {
+        profiles: [{
+          entries: [{ id: 'note', label: [de('Notiz')], value: [de('Entwurf')] }],
+          profileId: 'p30',
+          order: 0
+        }]
+      }, fixture, { provider: { ...vocabularyProvider, getVocabularies: () => [] } });
+      typeNote(fixture, 'Entwurf!');
+      typeNote(fixture, '');
+      expect(savedEntries(changes)).toEqual([spfFalse, note(''), keyboardFalse, flagFalse]);
+    }));
+
+    it('does not save them on opening a text in a language the profile no longer offers', fakeAsync(() => {
+      const withTitle: MDProfile = {
+        ...unitProfile,
+        groups: [{
+          label: [],
+          entries: [...unitProfile.groups[0].entries, {
+            id: 'title', label: [de('Titel')], type: 'TEXT', parameters: { textLanguages: ['de', 'en'] }
+          } as MDProfile['groups'][0]['entries'][0]]
+        }]
+      };
+      const changes = open(component, {
+        profiles: [{
+          entries: [{ id: 'title', label: [de('Titel')], value: [de('x'), { lang: 'fr', value: 'y' }] }],
+          profileId: 'p30',
+          order: 0
+        }]
+      }, fixture, { shownProfile: withTitle });
+      expect(savedIds(changes)).not.toContain('spf');
+    }));
+
     it('does not save them when stored values are opened that the form saves differently', fakeAsync(() => {
       // the field was renamed in the profile since: the form saves it under its new name
       const changes = open(component, {

@@ -286,7 +286,7 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private setModelFromMetadata(model: Record<string, ModelValue>): void {
-    this.savedValues = ProfileFormComponent.valuesOf(model);
+    this.savedValues = ProfileFormComponent.valuesOf(this.asTheFormHoldsIt(model));
     // Formly syncs a new model reference into the form at check time,
     // which fires form.valueChanges outside the suppression window below.
     // Only publish models that actually changed, otherwise the sync loops
@@ -421,6 +421,38 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
         .filter(([id, item]) => item.type === 'BOOLEAN' && isUnset(model[id]))
         .map(([id]) => [id, false]))
     };
+  }
+
+  /**
+   * The model with the switches it has no value for taken from the stored metadata. A switch cannot be
+   * emptied, so one the form reports as unset while a value is stored has not been loaded into the form:
+   * without vocabularies the metadata effect does not load back what was saved, the switches included.
+   */
+  private withStoredBooleans(
+    model: Record<string, ModelValue>,
+    metadata: Partial<UnitMetadataValues>
+  ): Record<string, ModelValue> {
+    const stored = this.findCurrentProfileMetadata(metadata.profiles)?.entries ?? [];
+    const storedBooleans = stored
+      .filter(entry => this.profileItemKeys[entry.id]?.type === 'BOOLEAN' &&
+        (model[entry.id] === undefined || model[entry.id] === null))
+      .map(entry => [entry.id, this.mapMetaDataEntriesValueToFormlyModelValue(entry.value, entry.id)] as const)
+      .filter(([, value]) => typeof value === 'boolean');
+    return storedBooleans.length ? { ...model, ...Object.fromEntries(storedBooleans) } : model;
+  }
+
+  /**
+   * A loaded model as the form holds it, and so echoes it back: a text in several languages keeps only
+   * the languages the profile offers it in.
+   */
+  private asTheFormHoldsIt(model: Record<string, ModelValue>): Record<string, ModelValue> {
+    return Object.fromEntries(Object.entries(model).map(([id, value]) => {
+      const textLanguages = (this.profileItemKeys[id]?.parameters as ProfileEntryParametersText | null)
+        ?.textLanguages;
+      if (this.profileItemKeys[id]?.type !== 'TEXT' || !textLanguages || textLanguages.length <= 1 ||
+        !value || typeof value !== 'object' || Array.isArray(value)) return [id, value];
+      return [id, Object.fromEntries(Object.entries(value).filter(([lang]) => textLanguages.includes(lang)))];
+    }));
   }
 
   // The form reports its fields in the profile's order: entries saved in another one would read as changed.
@@ -726,11 +758,15 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
 
-    const currentModel = modelValue ?? this.form().getRawValue() as Record<string, ModelValue>;
     const currentProfile = this.getProfile();
     const existingMetadata = this.getMetadata();
 
     if (!currentProfile) return;
+
+    const reportedModel = modelValue ?? this.form().getRawValue() as Record<string, ModelValue>;
+    const currentModel = this.withStoredBooleans(reportedModel, existingMetadata);
+    // switches taken from what was saved come from an edit, which was saved in the profile's order
+    const hasStoredBooleans = currentModel !== reportedModel;
 
     // Formly echoes the loaded values back, and a stored value it cannot show is dropped by a save on
     // load: neither is an edit, and only an edit saves untouched switches -- opening a unit does not.
@@ -739,7 +775,7 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
     const model = isEdit ? this.withUntouchedBooleansAsFalse(currentModel) : currentModel;
     const currentMetadata = this.withProfileMetadata(
       existingMetadata,
-      this.mapFormlyModelToMetadataValues(model, currentProfile.id, isEdit)
+      this.mapFormlyModelToMetadataValues(model, currentProfile.id, isEdit || hasStoredBooleans)
     );
     // what is saved now; the metadata effect, which would load it, waits for vocabularies
     this.savedValues = ProfileFormComponent.valuesOf(model);
