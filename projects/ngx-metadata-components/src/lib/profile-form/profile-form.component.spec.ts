@@ -403,4 +403,194 @@ describe('ProfileFormComponent', () => {
     expect(keyboard?.label).toEqual([de('Tastatur'), en('Keyboard')]);
     expect(keyboard?.value).toEqual({ raw: 'true', asText: [de('Tastatur eingeblendet'), en('On-screen keyboard')] });
   }));
+
+  // An untouched switch shows its false label; once the profile has an answer, it is saved as that.
+  describe('untouched yes/no fields', () => {
+    const de = (value: string) => ({ lang: 'de', value });
+    const en = (value: string) => ({ lang: 'en', value });
+    // a switch before the text, so that an entry appended instead of placed shows in the order
+    const unitProfile: MDProfile = {
+      id: 'p30',
+      target: ['UNIT'],
+      label: [de('Aufgabe')],
+      groups: [{
+        label: [],
+        entries: [
+          {
+            id: 'spf',
+            label: [de('Für SPF geeignet')],
+            type: 'BOOLEAN',
+            parameters: { trueLabel: [de('ja')], falseLabel: [de('nein')] }
+          },
+          {
+            id: 'note', label: [de('Notiz')], type: 'TEXT', parameters: null
+          },
+          {
+            id: 'source', label: [de('Quelle')], type: 'TEXT', parameters: null
+          },
+          {
+            id: 'keyboard',
+            label: [de('Tastatur'), en('Keyboard')],
+            type: 'BOOLEAN',
+            parameters: {
+              trueLabel: [de('Tastatur eingeblendet'), en('On-screen keyboard')],
+              falseLabel: [de('Computertastatur'), en('Computer keyboard')]
+            }
+          },
+          {
+            id: 'flag', label: [de('Flag')], type: 'BOOLEAN', parameters: null
+          }
+        ]
+      }]
+    };
+    const spfFalse = { id: 'spf', value: { raw: 'false', asText: [de('nein')] } };
+    const keyboardFalse = {
+      id: 'keyboard', value: { raw: 'false', asText: [de('Computertastatur'), en('Computer keyboard')] }
+    };
+    const flagFalse = { id: 'flag', value: { raw: 'false', asText: [de('false')] } };
+    const note = (text: string) => ({ id: 'note', value: [de(text)] });
+
+    const open = (
+      form: ProfileFormComponent,
+      metadata: Partial<UnitMetadataValues>,
+      view: ComponentFixture<unknown>,
+      { shownProfile = unitProfile, provider = vocabularyProvider } = {}
+    ) => {
+      const changes = jasmine.createSpy('metadataChange');
+      form.metadataChange.subscribe(changes);
+      form.vocabularyProvider = provider;
+      form.profileData = shownProfile;
+      form.metadataValues = metadata;
+      view.detectChanges();
+      tick(100);
+      view.detectChanges();
+      tick(100);
+      // what formly sends back of the loaded values, as in a browser (see 'load cycle stability')
+      form.onModelChange(form.form().getRawValue() as Record<string, boolean>);
+      tick(100);
+      return changes;
+    };
+    const typeNote = (view: ComponentFixture<unknown>, text: string) => {
+      const input: HTMLInputElement = view.nativeElement.querySelector('input[type="text"]');
+      input.value = text;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      tick();
+    };
+    // the fields of every save
+    const savedIds = (changes: jasmine.Spy) => changes.calls.allArgs()
+      .map(([saved]) => saved as UnitMetadataValues)
+      .flatMap(saved => saved.profiles?.[0].entries.map(entry => entry.id) ?? []);
+    const savedEntries = (changes: jasmine.Spy) => {
+      expect(changes).toHaveBeenCalled();
+      const saved: Partial<UnitMetadataValues> | undefined = changes.calls.mostRecent()?.args[0];
+      return (saved?.profiles?.[0].entries ?? []).map(({ id, value }) => ({ id, value }));
+    };
+
+    it('saves them with their false label, in the profile\'s order, once another field has an answer', fakeAsync(() => {
+      const changes = open(component, { profiles: [] }, fixture);
+      typeNote(fixture, 'Entwurf');
+      expect(savedEntries(changes)).toEqual([spfFalse, note('Entwurf'), keyboardFalse, flagFalse]);
+    }));
+
+    it('leaves them out while no field has an answer', fakeAsync(() => {
+      const changes = open(component, { profiles: [] }, fixture);
+      component.onModelChange({ note: ' ' });
+      expect(savedEntries(changes)).toEqual([note(' ')]);
+    }));
+
+    it('counts a switch turned on as an answer', fakeAsync(() => {
+      const changes = open(component, { profiles: [] }, fixture);
+      component.onModelChange({ spf: true });
+      expect(savedEntries(changes)).toEqual([
+        { id: 'spf', value: { raw: 'true', asText: [de('ja')] } }, keyboardFalse, flagFalse
+      ]);
+    }));
+
+    it('adds them to stored metadata on its next edit, not when it is opened', fakeAsync(() => {
+      // saved by this form before untouched switches were saved: in the order it writes its keys
+      const changes = open(component, {
+        profiles: [{
+          entries: [{ id: 'note', label: [de('Notiz')], value: [de('Entwurf')] }],
+          profileId: 'p30',
+          order: 0
+        }]
+      }, fixture);
+      expect(changes).not.toHaveBeenCalled();
+
+      typeNote(fixture, 'Überarbeitet');
+      expect(savedEntries(changes)).toEqual([spfFalse, note('Überarbeitet'), keyboardFalse, flagFalse]);
+
+      const reopened = TestBed.createComponent(ProfileFormComponent);
+      const reopenedChanges = open(reopened.componentInstance, changes.calls.mostRecent().args[0], reopened);
+      expect(reopenedChanges).not.toHaveBeenCalled();
+      expect(reopened.componentInstance.form().getRawValue()).toEqual({
+        spf: false, note: 'Überarbeitet', source: undefined, keyboard: false, flag: false
+      });
+    }));
+
+    it('saves a later edit in the profile\'s order too', fakeAsync(() => {
+      const changes = open(component, {
+        profiles: [{
+          entries: [spfFalse, note('Entwurf'), keyboardFalse, flagFalse]
+            .map(({ id, value }) => ({ id, label: [], value })),
+          profileId: 'p30',
+          order: 0
+        }]
+      }, fixture);
+      // the model with a field filled in later last, as an input event reports it
+      component.onModelChange({
+        spf: false, note: 'Entwurf', keyboard: false, flag: false, source: 'Quelle'
+      });
+      expect(savedEntries(changes)).toEqual([
+        spfFalse, note('Entwurf'), { id: 'source', value: [de('Quelle')] }, keyboardFalse, flagFalse
+      ]);
+    }));
+
+    it('does not save them on opening a profile with an empty text in several languages', fakeAsync(() => {
+      const withTitle: MDProfile = {
+        ...unitProfile,
+        groups: [{
+          label: [],
+          entries: [...unitProfile.groups[0].entries, {
+            id: 'title', label: [de('Titel')], type: 'TEXT', parameters: { textLanguages: ['de', 'en'] }
+          } as MDProfile['groups'][0]['entries'][0]]
+        }]
+      };
+      const changes = open(component, {
+        profiles: [{
+          entries: [{ id: 'note', label: [de('Notiz')], value: [de('Entwurf')] }],
+          profileId: 'p30',
+          order: 0
+        }]
+      }, fixture, { shownProfile: withTitle });
+      // the empty text itself is saved on opening, as before
+      expect(savedIds(changes)).not.toContain('spf');
+    }));
+
+    // Without vocabularies the form does not load back what it saved.
+    it('keeps them saved when an edit is taken back, without vocabularies as well', fakeAsync(() => {
+      const changes = open(component, {
+        profiles: [{
+          entries: [{ id: 'note', label: [de('Notiz')], value: [de('Entwurf')] }],
+          profileId: 'p30',
+          order: 0
+        }]
+      }, fixture, { provider: { ...vocabularyProvider, getVocabularies: () => [] } });
+      typeNote(fixture, 'Entwurf!');
+      typeNote(fixture, 'Entwurf');
+      expect(savedEntries(changes)).toEqual([spfFalse, note('Entwurf'), keyboardFalse, flagFalse]);
+    }));
+
+    it('does not save them when stored values are opened that the form saves differently', fakeAsync(() => {
+      // the field was renamed in the profile since: the form saves it under its new name
+      const changes = open(component, {
+        profiles: [{
+          entries: [{ id: 'note', label: [de('Alte Notiz')], value: [de('Entwurf')] }],
+          profileId: 'p30',
+          order: 0
+        }]
+      }, fixture);
+      expect(savedIds(changes)).not.toContain('spf');
+    }));
+  });
 });

@@ -167,6 +167,8 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private profileItemKeys: Record<string, ProfileItemKeyValue> = {};
   private modelChangeSuppressionDepth = 0;
+  // The values as last loaded or saved; formly writes edits into the model object itself.
+  private savedValues = ProfileFormComponent.valuesOf({});
   private readonly nativeInputHandler = (event: Event): void => this.onFormInput(event);
 
   constructor(
@@ -284,6 +286,7 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private setModelFromMetadata(model: Record<string, ModelValue>): void {
+    this.savedValues = ProfileFormComponent.valuesOf(model);
     // Formly syncs a new model reference into the form at check time,
     // which fires form.valueChanges outside the suppression window below.
     // Only publish models that actually changed, otherwise the sync loops
@@ -297,6 +300,22 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private static isContentEqual(a: unknown, b: unknown): boolean {
     return JSON.stringify(a) === JSON.stringify(b);
+  }
+
+  // The values of a model to compare one with another: without the order of keys and without empty
+  // values, which formly reports for fields nobody filled in (a text in several languages: {de: undefined}).
+  private static valuesOf(model: Record<string, ModelValue>): string {
+    return JSON.stringify(ProfileFormComponent.withoutEmpty(model) ?? {});
+  }
+
+  private static withoutEmpty(value: unknown): unknown {
+    if (value === undefined || value === null) return undefined;
+    if (Array.isArray(value)) return value.map(element => ProfileFormComponent.withoutEmpty(element));
+    if (typeof value !== 'object') return value;
+    const entries = Object.keys(value).sort()
+      .map(key => [key, ProfileFormComponent.withoutEmpty((value as Record<string, unknown>)[key])])
+      .filter(([, nested]) => nested !== undefined);
+    return entries.length ? Object.fromEntries(entries) : undefined;
   }
 
   private runWithoutModelChange(action: () => void): void {
@@ -355,18 +374,24 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
   // //////////////////////////////////
   // Formly Model To Metadata Values //
   // //////////////////////////////////
-  private mapFormlyModelToMetadataValues(model: Record<string, ModelValue>, profileId: string): MetadataProfileValues {
-    return this.mapFormlyModelToMetadataValueEntries(Object.entries(model), profileId);
+  private mapFormlyModelToMetadataValues(
+    model: Record<string, ModelValue>,
+    profileId: string,
+    inProfileOrder: boolean
+  ): MetadataProfileValues {
+    return this.mapFormlyModelToMetadataValueEntries(Object.entries(model), profileId, inProfileOrder);
   }
 
   private mapFormlyModelToMetadataValueEntries(
     allEntries: ModelValueEntry[],
-    profileId: string
+    profileId: string,
+    inProfileOrder: boolean
   ): MetadataProfileValues {
     const currentLanguage = this.getLanguage();
+    const entries = allEntries
+      .filter(([id, value]) => Object.hasOwn(this.profileItemKeys, id) && value !== undefined && value !== null);
     return {
-      entries: allEntries
-        .filter(([id, value]) => Object.hasOwn(this.profileItemKeys, id) && value !== undefined && value !== null)
+      entries: (inProfileOrder ? this.inProfileOrder(entries) : entries)
         .map(entry => ({
           id: entry[0],
           label: this.profileItemKeys[entry[0]].labels.length ?
@@ -377,6 +402,40 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
       profileId,
       order: 0
     };
+  }
+
+  /**
+   * A switch nobody touched shows its false label but has no value. Once a field of the profile has an
+   * answer -- a switch set by hand, to either side, included -- it is saved as what it shows; until then
+   * the switches stay unsaved. Once saved, false is a value like any other and stays when the other
+   * answers are emptied again.
+   */
+  private withUntouchedBooleansAsFalse(model: Record<string, ModelValue>): Record<string, ModelValue> {
+    const isUnset = (value: ModelValue | undefined) => value === undefined || value === null;
+    const hasAnswer = Object.entries(model).some(([id, value]) => Object.hasOwn(this.profileItemKeys, id) &&
+      !isUnset(value) && ProfileFormComponent.isAnswer(this.profileItemKeys[id].type, value));
+    if (!hasAnswer) return model;
+    return {
+      ...model,
+      ...Object.fromEntries(Object.entries(this.profileItemKeys)
+        .filter(([id, item]) => item.type === 'BOOLEAN' && isUnset(model[id]))
+        .map(([id]) => [id, false]))
+    };
+  }
+
+  // The form reports its fields in the profile's order: entries saved in another one would read as changed.
+  private inProfileOrder(entries: ModelValueEntry[]): ModelValueEntry[] {
+    const ids = Object.keys(this.profileItemKeys);
+    return [...entries].sort(([a], [b]) => ids.indexOf(a) - ids.indexOf(b));
+  }
+
+  /** Whether a value says something: the form also keeps fields that were emptied again. */
+  private static isAnswer(type: string, value: ModelValue): boolean {
+    if (type === 'BOOLEAN') return typeof value === 'boolean';
+    if (type === 'NUMBER') return typeof value === 'number' && !Number.isNaN(value);
+    if (Array.isArray(value)) return value.length > 0;
+    if (typeof value === 'object') return Object.values(value).some(text => !!text?.trim());
+    return typeof value === 'string' && !!value.trim();
   }
 
   private mapFormlyModelValueToMetadataValue(
@@ -670,18 +729,41 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
     const currentModel = modelValue ?? this.form().getRawValue() as Record<string, ModelValue>;
     const currentProfile = this.getProfile();
     const existingMetadata = this.getMetadata();
+
+    if (!currentProfile) return;
+
+    // Formly echoes the loaded values back, and a stored value it cannot show is dropped by a save on
+    // load: neither is an edit, and only an edit saves untouched switches -- opening a unit does not.
+    // An edit is saved in the profile's order, the order in which formly echoes it on the next load.
+    const isEdit = ProfileFormComponent.valuesOf(currentModel) !== this.savedValues;
+    const model = isEdit ? this.withUntouchedBooleansAsFalse(currentModel) : currentModel;
+    const currentMetadata = this.withProfileMetadata(
+      existingMetadata,
+      this.mapFormlyModelToMetadataValues(model, currentProfile.id, isEdit)
+    );
+    // what is saved now; the metadata effect, which would load it, waits for vocabularies
+    this.savedValues = ProfileFormComponent.valuesOf(model);
+    // Re-emitting unchanged metadata would re-trigger the metadata effect
+    // (fresh object identity every round) and with it the endless
+    // model/form/valueChanges cycle that freezes the tab.
+    if (ProfileFormComponent.isContentEqual(currentMetadata, existingMetadata)) return;
+    this.metadataSignal.set(currentMetadata);
+    this.metadataChange.emit(currentMetadata);
+  }
+
+  // The given metadata with the profile's values replaced by the given ones.
+  private withProfileMetadata(
+    existingMetadata: Partial<UnitMetadataValues>,
+    metadata: MetadataProfileValues
+  ): Partial<UnitMetadataValues> {
     const currentMetadata: Partial<UnitMetadataValues> = {
       ...existingMetadata,
       profiles: existingMetadata.profiles ? [...existingMetadata.profiles] : undefined
     };
 
-    if (!currentProfile) return;
-
-    const metadata = this.mapFormlyModelToMetadataValues(currentModel, currentProfile.id);
-
     if (currentMetadata && currentMetadata.profiles) {
       const index = currentMetadata.profiles!
-        .findIndex((data: MetadataProfileValues) => data.profileId === currentProfile.id);
+        .findIndex((data: MetadataProfileValues) => data.profileId === metadata.profileId);
       if (index < 0) {
         currentMetadata.profiles!.push(metadata);
       } else {
@@ -692,12 +774,7 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     currentMetadata.profiles = this.assignProfileOrder(currentMetadata.profiles);
-    // Re-emitting unchanged metadata would re-trigger the metadata effect
-    // (fresh object identity every round) and with it the endless
-    // model/form/valueChanges cycle that freezes the tab.
-    if (ProfileFormComponent.isContentEqual(currentMetadata, existingMetadata)) return;
-    this.metadataSignal.set(currentMetadata);
-    this.metadataChange.emit(currentMetadata);
+    return currentMetadata;
   }
 
   onFormInput(event: Event): void {

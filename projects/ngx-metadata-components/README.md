@@ -26,6 +26,13 @@ into the corresponding arrays in the host's Formly configuration. Host-specific 
 
 # Release notes
 
+## 1.2.0 — Untouched yes/no fields are saved
+
+- A yes/no field nobody switched is saved as `false`, with the profile's text for it, once a field of
+  the profile has an answer, a switch set by hand to either side included: what the switch shows is
+  what is stored. A form without any answer stays without entries. Metadata saved before get the
+  value with their next edit; opening them saves no switch.
+
 ## 1.1.1
 
 - The vocabulary dialog is headed by the label of the profile field it was opened from, in the host's
