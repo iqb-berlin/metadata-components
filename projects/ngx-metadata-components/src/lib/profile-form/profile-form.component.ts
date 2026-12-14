@@ -366,7 +366,8 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
     const currentLanguage = this.getLanguage();
     return {
       entries: allEntries
-        .filter(([id, value]) => Object.hasOwn(this.profileItemKeys, id) && value !== undefined && value !== null)
+        .filter(([id, value]) => Object.hasOwn(this.profileItemKeys, id) &&
+          ProfileFormComponent.isAnswer(this.profileItemKeys[id], value))
         .map(entry => ({
           id: entry[0],
           label: this.profileItemKeys[entry[0]].labels.length ?
@@ -379,6 +380,26 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
     };
   }
 
+  /**
+   * Whether a value says something, and is reported (#42): a field emptied again, a list nothing is left in
+   * or a time set back to 0:00 holds nothing. A switch says yes or no, and a number its value, 0 included.
+   */
+  private static isAnswer(item: ProfileItemKeyValue, value: ModelValue | undefined | null): boolean {
+    if (value === undefined || value === null) return false;
+    const isText = (text: unknown) => typeof text === 'string' && !!text.trim();
+    if (item.type === 'NUMBER') {
+      if (typeof value !== 'number' && !isText(value)) return false;
+      const number = Number(value);
+      if (Number.isNaN(number)) return false;
+      return !(number === 0 && (item.parameters as ProfileEntryParametersNumber | null)?.isPeriodSeconds);
+    }
+    if (typeof value === 'boolean') return true;
+    if (Array.isArray(value)) return value.length > 0;
+    if (typeof value === 'object') return Object.values(value).some(isText);
+    if (typeof value === 'string') return isText(value);
+    return true;
+  }
+
   private mapFormlyModelValueToMetadataValue(
     modelValueEntry: ModelValueEntry
   ): StoredVocabularyEntry[] | LanguageCodedText[] | SimpleValue {
@@ -389,7 +410,9 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
       if (typeof modelValueEntry[1] === 'string') {
         return [{ lang: currentLanguage, value: modelValueEntry[1] }];
       }
-      const textWithLanguages = Object.entries(modelValueEntry[1]);
+      // only the languages the text was written in (#42)
+      const textWithLanguages = Object.entries(modelValueEntry[1])
+        .filter(([, text]) => typeof text === 'string' && !!text.trim());
       return textWithLanguages
         .map(twl => ({ lang: twl[0], value: twl[1] as string }));
     }

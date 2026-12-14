@@ -26,6 +26,16 @@ into the corresponding arrays in the host's Formly configuration. Host-specific 
 
 # Release notes
 
+## 1.3.0 — Empty values are not reported
+
+- A field that holds nothing is left out of what the form reports: a text emptied again or holding blanks
+  only, a list nothing is left in, a time (`isPeriodSeconds`) set back to 0:00. A text in several languages
+  is reported in the languages it was written in. A yes/no field and a number, 0 included, are reported as
+  before. A field the form does not report has no value: the host replaces the entries of a profile rather
+  than merging into them.
+- 1.2.0 is taken back: a yes/no field nobody switched is saved only when the host gives it a start value,
+  as in 1.1.1.
+
 ## 1.1.1
 
 - The vocabulary dialog is headed by the label of the profile field it was opened from, in the host's

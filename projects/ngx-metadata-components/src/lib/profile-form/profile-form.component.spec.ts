@@ -403,4 +403,107 @@ describe('ProfileFormComponent', () => {
     expect(keyboard?.label).toEqual([de('Tastatur'), en('Keyboard')]);
     expect(keyboard?.value).toEqual({ raw: 'true', asText: [de('Tastatur eingeblendet'), en('On-screen keyboard')] });
   }));
+
+  // A field that holds nothing is not reported: emptied again, a list nothing is left in, a time set back to
+  // 0:00. A switch says yes or no, a number its value, 0 included (#42).
+  describe('empty values', () => {
+    const de = (value: string) => ({ lang: 'de', value });
+    const emptyProfile: MDProfile = {
+      id: 'p42',
+      target: ['UNIT'],
+      label: [de('Aufgabe')],
+      groups: [{
+        label: [],
+        entries: [
+          {
+            id: 'note', label: [de('Notiz')], type: 'TEXT', parameters: null
+          },
+          {
+            id: 'title', label: [de('Titel')], type: 'TEXT', parameters: { textLanguages: ['de', 'en'] }
+          },
+          {
+            id: 'time', label: [de('Aufgabenzeit')], type: 'NUMBER', parameters: { isPeriodSeconds: true }
+          },
+          {
+            id: 'words', label: [de('Wortanzahl')], type: 'NUMBER', parameters: { minValue: 0 }
+          },
+          {
+            id: 'flag', label: [de('Markiert')], type: 'BOOLEAN', parameters: null
+          }
+        ] as MDProfile['groups'][0]['entries']
+      }]
+    };
+    let changes: jasmine.Spy;
+
+    const open = (metadata: Partial<UnitMetadataValues>, shownProfile: MDProfile = emptyProfile) => {
+      component.profileData = shownProfile;
+      component.metadataValues = metadata;
+      fixture.detectChanges();
+      tick(100);
+      changes = jasmine.createSpy('metadataChange');
+      component.metadataChange.subscribe(changes);
+    };
+    // the fields of the last report, with their values
+    const reported = () => {
+      expect(changes).toHaveBeenCalled();
+      const saved: Partial<UnitMetadataValues> = changes.calls.mostRecent().args[0];
+      return (saved.profiles?.[0].entries ?? []).map(({ id, value }) => ({ id, value }));
+    };
+    const report = (model: Parameters<ProfileFormComponent['onModelChange']>[0]) => {
+      component.onModelChange(model);
+      tick();
+    };
+
+    beforeEach(fakeAsync(() => open({ profiles: [] })));
+
+    it('leaves out a text emptied again or holding blanks only', fakeAsync(() => {
+      report({ note: 'Entwurf' });
+      report({ note: '' });
+      expect(reported()).toEqual([]);
+      report({ note: ' \n' });
+      expect(reported()).toEqual([]);
+    }));
+
+    it('reports a text in several languages in those it was written in only', fakeAsync(() => {
+      report({ title: { de: 'Brücken', en: '' } });
+      expect(reported()).toEqual([{ id: 'title', value: [de('Brücken')] }]);
+      report({ title: { de: ' ', en: '' } });
+      expect(reported()).toEqual([]);
+    }));
+
+    it('leaves out a time set back to 0:00', fakeAsync(() => {
+      report({ time: 30 });
+      expect(reported()).toEqual([{ id: 'time', value: { raw: '30', asText: [de('00:30')] } }]);
+      report({ time: 0 });
+      expect(reported()).toEqual([]);
+    }));
+
+    it('reports a number of 0, and a switch at "no"', fakeAsync(() => {
+      report({ words: 0, flag: false });
+      expect(reported()).toEqual([
+        { id: 'words', value: { raw: '0', asText: [de('0')] } },
+        { id: 'flag', value: { raw: 'false', asText: [de('false')] } }
+      ]);
+    }));
+
+    it('leaves out a list nothing is left in', fakeAsync(() => {
+      const withTopic: MDProfile = {
+        ...emptyProfile,
+        groups: [{
+          label: [],
+          entries: [{
+            id: 'topic', label: [de('Thema')], type: 'VOCABULARY', parameters: null
+          }] as MDProfile['groups'][0]['entries']
+        }]
+      };
+      component.vocabularyProvider = vocabularyProvider;
+      open({ profiles: [] }, withTopic);
+      const bridges: VocabularyEntry = {
+        id: 'concept-1', name: 'Brücken', notation: [], text: [de('Brücken')]
+      };
+      report({ topic: [bridges] });
+      report({ topic: [] });
+      expect(reported()).toEqual([]);
+    }));
+  });
 });
