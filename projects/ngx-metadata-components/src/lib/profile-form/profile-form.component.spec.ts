@@ -9,7 +9,7 @@ import { MDProfile, ProfileEntryParametersVocabulary } from '@iqbspecs/metadata-
 import { ProfileFormComponent } from './profile-form.component';
 import { metadataFormlyConfig } from '../providers/metadata-formly.config';
 import { VocabularyProvider } from '../models/vocabulary-provider.interface';
-import { StoredVocabularyEntry, UnitMetadataValues } from '../models/metadata-values.interface';
+import { MetadataProfileValues, StoredVocabularyEntry, UnitMetadataValues } from '../models/metadata-values.interface';
 import { VocabularyEntry } from '../models/vocabulary.class';
 
 const profile = {
@@ -484,6 +484,53 @@ describe('ProfileFormComponent', () => {
         { id: 'words', value: { raw: '0', asText: [de('0')] } },
         { id: 'flag', value: { raw: 'false', asText: [de('false')] } }
       ]);
+    }));
+
+    describe('stored before', () => {
+      const words = { id: 'words', label: [de('Wortanzahl')], value: { raw: '3', asText: [de('3')] } };
+      let emitted: Partial<UnitMetadataValues>[];
+      // opens stored entries as the host loads them, the metadata effect included
+      const openStored = (entries: MetadataProfileValues['entries']) => {
+        emitted = [];
+        component.metadataChange.subscribe(value => emitted.push(value));
+        component.vocabularyProvider = vocabularyProvider;
+        open({ profiles: [{ profileId: 'p42', order: 0, entries }] });
+        tick(100);
+      };
+
+      it('saves nothing on opening empty values, in another order than the profile\'s', fakeAsync(() => {
+        openStored([
+          words,
+          { id: 'note', label: [de('Notiz')], value: [de('')] },
+          { id: 'title', label: [de('Titel')], value: [de('Brücken'), { lang: 'en', value: '' }] },
+          { id: 'time', label: [de('Aufgabenzeit')], value: { raw: '0', asText: [de('00:00')] } }
+        ]);
+        // formly echoes the loaded values back, in the profile's order
+        report({
+          note: '', title: { de: 'Brücken', en: '' }, time: 0, words: 3
+        });
+        expect(emitted).toEqual([]);
+        expect(changes).not.toHaveBeenCalled();
+      }));
+
+      it('leaves the empty values out on the next edit', fakeAsync(() => {
+        openStored([words, { id: 'note', label: [de('Notiz')], value: [de('')] }]);
+        report({ note: '', words: 4 });
+        expect(reported()).toEqual([{ id: 'words', value: { raw: '4', asText: [de('4')] } }]);
+      }));
+
+      it('saves on opening stored values the form cannot show, without them', fakeAsync(() => {
+        openStored([words, { id: 'flag', label: [de('Markiert')], value: { raw: '7', asText: [de('7')] } }]);
+        expect(emitted.length).toBe(1);
+        expect(emitted[0].profiles?.[0].entries.map(entry => entry.id)).toEqual(['words']);
+      }));
+    });
+
+    it('saves an edit once, in the profile\'s order, whatever order the form reports it in', fakeAsync(() => {
+      report({ words: 5, note: 'Entwurf' });
+      report({ note: 'Entwurf', words: 5 });
+      expect(changes).toHaveBeenCalledTimes(1);
+      expect(reported().map(entry => entry.id)).toEqual(['note', 'words']);
     }));
 
     it('leaves out a list nothing is left in', fakeAsync(() => {

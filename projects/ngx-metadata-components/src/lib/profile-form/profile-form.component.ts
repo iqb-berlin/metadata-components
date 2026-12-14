@@ -167,6 +167,8 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private profileItemKeys: Record<string, ProfileItemKeyValue> = {};
   private modelChangeSuppressionDepth = 0;
+  // The values as last loaded or saved (see valuesOf); undefined saves the next report in any case.
+  private savedValues: string | undefined = '[]';
   private readonly nativeInputHandler = (event: Event): void => this.onFormInput(event);
 
   constructor(
@@ -284,6 +286,7 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private setModelFromMetadata(model: Record<string, ModelValue>): void {
+    this.savedValues = this.valuesOf(model);
     // Formly syncs a new model reference into the form at check time,
     // which fires form.valueChanges outside the suppression window below.
     // Only publish models that actually changed, otherwise the sync loops
@@ -297,6 +300,16 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private static isContentEqual(a: unknown, b: unknown): boolean {
     return JSON.stringify(a) === JSON.stringify(b);
+  }
+
+  /**
+   * The values of a model as the form reports them, to compare one with another: without empty values and
+   * without the order of fields. Formly echoes loaded values back; empty ones stored by earlier versions, or
+   * stored in another order, are no edit then, and opening a unit saves nothing (#42).
+   */
+  private valuesOf(model: Record<string, ModelValue>): string {
+    const { entries } = this.mapFormlyModelToMetadataValueEntries(Object.entries(model), '');
+    return JSON.stringify([...entries].sort((a, b) => a.id.localeCompare(b.id)));
   }
 
   private runWithoutModelChange(action: () => void): void {
@@ -364,10 +377,13 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
     profileId: string
   ): MetadataProfileValues {
     const currentLanguage = this.getLanguage();
+    // in the profile's order, whatever order the model has its fields in
+    const profileIds = Object.keys(this.profileItemKeys);
     return {
       entries: allEntries
         .filter(([id, value]) => Object.hasOwn(this.profileItemKeys, id) &&
           ProfileFormComponent.isAnswer(this.profileItemKeys[id], value))
+        .sort(([a], [b]) => profileIds.indexOf(a) - profileIds.indexOf(b))
         .map(entry => ({
           id: entry[0],
           label: this.profileItemKeys[entry[0]].labels.length ?
@@ -487,7 +503,10 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
     if (triggerSaving) {
       const form = untracked(this.form);
       setTimeout(() => {
-        if (this.form() === form) this.onModelChange();
+        if (this.form() !== form) return;
+        // the stored values the form cannot show are dropped from what is saved
+        this.savedValues = undefined;
+        this.onModelChange();
       });
     }
     return model;
@@ -700,6 +719,10 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
 
     if (!currentProfile) return;
 
+    // the loaded values echoed back, or an edit reported again: no edit
+    const values = this.valuesOf(currentModel);
+    if (values === this.savedValues) return;
+
     const metadata = this.mapFormlyModelToMetadataValues(currentModel, currentProfile.id);
 
     if (currentMetadata && currentMetadata.profiles) {
@@ -715,6 +738,8 @@ export class ProfileFormComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     currentMetadata.profiles = this.assignProfileOrder(currentMetadata.profiles);
+    // what is saved now; the metadata effect, which would load it, waits for vocabularies
+    this.savedValues = values;
     // Re-emitting unchanged metadata would re-trigger the metadata effect
     // (fresh object identity every round) and with it the endless
     // model/form/valueChanges cycle that freezes the tab.

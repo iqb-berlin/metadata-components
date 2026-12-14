@@ -33,6 +33,8 @@ into the corresponding arrays in the host's Formly configuration. Host-specific 
   is reported in the languages it was written in. A yes/no field and a number, 0 included, are reported as
   before. A field the form does not report has no value: the host replaces the entries of a profile rather
   than merging into them.
+- Empty values saved before are left out with the next edit: opening them saves nothing, nor does opening
+  entries saved in another order than the profile's. An edit is saved in the profile's order.
 - 1.2.0 is taken back: a yes/no field nobody switched is saved only when the host gives it a start value,
   as in 1.1.1.
 
